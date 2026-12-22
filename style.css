@@ -74,6 +74,8 @@ body {
   line-height: 1.45;
   overscroll-behavior-y: none;
   min-height: 100vh;
+  min-height: 100dvh;
+  overflow-x: hidden;
   transition: background-color 0.15s ease, color 0.15s ease;
   font-variant-numeric: tabular-nums;
 }
@@ -88,7 +90,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   outline-offset: 2px;
 }
 
-.screen { display: none; min-height: 100vh; position: relative; z-index: 1; }
+.screen { display: none; min-height: 100vh; min-height: 100dvh; position: relative; z-index: 1; }
 .screen.active { display: flex; flex-direction: column; }
 
 #bg-fx-canvas {
@@ -128,6 +130,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   gap: 14px;
   justify-content: center;
   min-height: 100vh;
+  min-height: 100dvh;
 }
 .setup-logo {
   font-size: 56px;
@@ -475,7 +478,7 @@ textarea { resize: vertical; min-height: 62px; }
 .search-row input {
   margin-top: 0;
   padding: 9px 36px 9px 36px;
-  font-size: 14px;
+  font-size: 16px;
 }
 .search-icon {
   position: absolute;
@@ -974,7 +977,7 @@ textarea { resize: vertical; min-height: 62px; }
   box-shadow: none;
 }
 .modal-body {
-  padding: 14px 16px 22px;
+  padding: 14px 16px calc(24px + env(safe-area-inset-bottom));
   overflow-y: auto;
 }
 
@@ -1193,7 +1196,7 @@ textarea { resize: vertical; min-height: 62px; }
 /* ===== TOAST ===== */
 .toast {
   position: fixed;
-  bottom: calc(98px + env(safe-area-inset-bottom));
+  bottom: calc(136px + env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%) translateY(14px);
   background: #1F1B2E;

@@ -25,7 +25,7 @@ try {
 }
 
 // ==================== APP VERSION ====================
-const APP_VERSION = "v2.11";
+const APP_VERSION = "v2.12";
 
 // ==================== DATA ====================
 const DS_LOAI = [
@@ -1131,11 +1131,9 @@ function renderItemKhoanChi(k) {
 }
 
 // ==================== TAB: CHI TIÊU ====================
-function renderChiTieu() {
+function renderChiTieuResults() {
   const tu = dauThang(thangHienTai);
   const den = dauThangSau(thangHienTai);
-  const p1 = getTenNguoi("p1"), p2 = getTenNguoi("p2");
-
   const monthList = khoanChis.filter(k => trongKhoang(k.ngay, tu, den));
   const q = normName(ctSearch);
 
@@ -1161,6 +1159,30 @@ function renderChiTieu() {
   const days = Object.keys(groups).map(Number).sort((a, b) => b - a);
   const tongLoc = ds.reduce((s, k) => s + (k.soTien || 0), 0);
 
+  let html = "";
+  if (days.length === 0) {
+    html += `<div class="empty"><div class="icon">📭</div>${monthList.length === 0 ? "Tháng này chưa có khoản chi nào" : "Không có khoản chi khớp bộ lọc"}</div>`;
+  } else {
+    days.forEach(day => {
+      const itemsOfDay = groups[day].sort((a, b) => b.ngay - a.ngay);
+      const tong = itemsOfDay.reduce((s, k) => s + (k.soTien || 0), 0);
+      html += `<div class="section">
+        <span>${fmtNgay(day)} <span class="muted">${fmtThu(day)}</span></span>
+        <span style="color:var(--primary)">${fmtVnd(tong)}</span>
+      </div>`;
+      itemsOfDay.forEach(k => html += renderItemKhoanChi(k));
+    });
+  }
+
+  html += `<div class="card" style="margin-top:14px">
+    <div class="card-title">${(ctFilter !== "all" || ctLoai !== "all" || ctSearch) ? `TỔNG ĐANG LỌC (${ds.length} KHOẢN)` : `TỔNG THÁNG ${thangHienTai.getMonth() + 1} (${ds.length} KHOẢN)`}</div>
+    <div class="card-big-amount">${fmtVnd(tongLoc)}</div>
+  </div>`;
+  return html;
+}
+
+function renderChiTieu() {
+  const p1 = getTenNguoi("p1"), p2 = getTenNguoi("p2");
   let html = renderThangNav();
   const activeFilterCount = (ctFilter !== "all" ? 1 : 0) + (ctLoai !== "all" ? 1 : 0);
 
@@ -1168,7 +1190,7 @@ function renderChiTieu() {
     <div class="search-row">
       <span class="search-icon">🔍</span>
       <input id="ct-search" placeholder="Tìm tên khoản chi, ghi chú..." value="${escapeHtml(ctSearch)}" oninput="onCtSearch(this.value)">
-      ${ctSearch ? `<button class="search-clear" onclick="onCtSearch('')" aria-label="Xóa tìm kiếm">✕</button>` : ""}
+      <button id="ct-search-clear" class="search-clear ${ctSearch ? "" : "hidden"}" onclick="clearCtSearch()" aria-label="Xóa tìm kiếm">✕</button>
     </div>
     <button class="filter-toggle-btn ${ctShowFilter || activeFilterCount > 0 ? "active" : ""}" onclick="toggleCtFilterPanel()">
       ⚙️ Lọc${activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
@@ -1194,36 +1216,27 @@ function renderChiTieu() {
     </div>`;
   }
 
-  if (days.length === 0) {
-    html += `<div class="empty"><div class="icon">📭</div>${monthList.length === 0 ? "Tháng này chưa có khoản chi nào" : "Không có khoản chi khớp bộ lọc"}</div>`;
-  } else {
-    days.forEach(day => {
-      const itemsOfDay = groups[day].sort((a, b) => b.ngay - a.ngay);
-      const tong = itemsOfDay.reduce((s, k) => s + (k.soTien || 0), 0);
-      html += `<div class="section">
-        <span>${fmtNgay(day)} <span class="muted">${fmtThu(day)}</span></span>
-        <span style="color:var(--primary)">${fmtVnd(tong)}</span>
-      </div>`;
-      itemsOfDay.forEach(k => html += renderItemKhoanChi(k));
-    });
-  }
-
-  html += `<div class="card" style="margin-top:14px">
-    <div class="card-title">${(ctFilter !== "all" || ctLoai !== "all" || ctSearch) ? `TỔNG ĐANG LỌC (${ds.length} KHOẢN)` : `TỔNG THÁNG ${thangHienTai.getMonth() + 1} (${ds.length} KHOẢN)`}</div>
-    <div class="card-big-amount">${fmtVnd(tongLoc)}</div>
-  </div>`;
-
+  html += `<div id="ct-results">${renderChiTieuResults()}</div>`;
   return html;
 }
 
 window.onCtSearch = (val) => {
   ctSearch = val;
-  render();
-  const el = document.getElementById("ct-search");
-  if (el && val) {
-    el.focus();
-    el.setSelectionRange(val.length, val.length);
-  }
+  const clearBtn = document.getElementById("ct-search-clear");
+  if (clearBtn) clearBtn.classList.toggle("hidden", !val);
+  const res = document.getElementById("ct-results");
+  if (res) res.innerHTML = renderChiTieuResults();
+  else render();
+};
+window.clearCtSearch = () => {
+  ctSearch = "";
+  const inp = document.getElementById("ct-search");
+  if (inp) { inp.value = ""; inp.focus(); }
+  const clearBtn = document.getElementById("ct-search-clear");
+  if (clearBtn) clearBtn.classList.add("hidden");
+  const res = document.getElementById("ct-results");
+  if (res) res.innerHTML = renderChiTieuResults();
+  else render();
 };
 window.setCtFilter = (f) => { ctFilter = f; render(); };
 window.setCtLoai = (l) => { ctLoai = l; render(); };
@@ -1398,20 +1411,7 @@ function renderTongKet() {
 window.chonNgay = (n) => { ngayChon = (ngayChon === n) ? -1 : n; render(); };
 
 // ==================== TAB: SỔ NỢ (XÂY LẠI MỚI) ====================
-function renderSoNo() {
-  let tongPhaiThu = 0, tongPhaiTra = 0, soQuaHan = 0, soDangNo = 0;
-
-  khoanNos.forEach(k => {
-    const st = getDebtStatus(k);
-    if (!st.daXong && !st.coDu) {
-      soDangNo++;
-      if (k.loai === "THU") tongPhaiThu += st.conLai;
-      else tongPhaiTra += st.conLai;
-      if (st.overdue) soQuaHan++;
-    }
-  });
-  const chenhLechRong = tongPhaiThu - tongPhaiTra;
-
+function renderSoNoResults() {
   const q = normName(snSearch);
   const filtered = khoanNos.filter(k => {
     const st = getDebtStatus(k);
@@ -1435,6 +1435,27 @@ function renderSoNo() {
     if (sa.daysLeft !== null && sb.daysLeft !== null && sa.daysLeft !== sb.daysLeft) return sa.daysLeft - sb.daysLeft;
     return (b.ngay || 0) - (a.ngay || 0);
   });
+
+  if (sorted.length === 0) {
+    return `<div class="empty"><div class="icon">✨</div>${khoanNos.length === 0 ? "Chưa có khoản nợ nào" : "Không có khoản nợ khớp bộ lọc"}</div>`;
+  }
+  if (snView === "person") return renderSoNoTheoNguoi(sorted);
+  return sorted.map(kn => renderDebtCard(kn)).join("");
+}
+
+function renderSoNo() {
+  let tongPhaiThu = 0, tongPhaiTra = 0, soQuaHan = 0, soDangNo = 0;
+
+  khoanNos.forEach(k => {
+    const st = getDebtStatus(k);
+    if (!st.daXong && !st.coDu) {
+      soDangNo++;
+      if (k.loai === "THU") tongPhaiThu += st.conLai;
+      else tongPhaiTra += st.conLai;
+      if (st.overdue) soQuaHan++;
+    }
+  });
+  const chenhLechRong = tongPhaiThu - tongPhaiTra;
 
   let html = `<div class="card">
     <div class="debt-summary-grid">
@@ -1469,7 +1490,7 @@ function renderSoNo() {
     <div class="search-row">
       <span class="search-icon">🔍</span>
       <input id="sn-search" placeholder="Tìm tên người, ghi chú..." value="${escapeHtml(snSearch)}" oninput="onSnSearch(this.value)">
-      ${snSearch ? `<button class="search-clear" onclick="onSnSearch('')" aria-label="Xóa tìm kiếm">✕</button>` : ""}
+      <button id="sn-search-clear" class="search-clear ${snSearch ? "" : "hidden"}" onclick="clearSnSearch()" aria-label="Xóa tìm kiếm">✕</button>
     </div>
     <button class="filter-toggle-btn ${snShowFilter || snFilterActive ? "active" : ""}" onclick="toggleSnFilterPanel()">
       ⚙️ Lọc${snFilterActive ? " (1)" : ""}
@@ -1499,13 +1520,7 @@ function renderSoNo() {
     </div>`;
   }
 
-  if (sorted.length === 0) {
-    html += `<div class="empty"><div class="icon">✨</div>${khoanNos.length === 0 ? "Chưa có khoản nợ nào" : "Không có khoản nợ khớp bộ lọc"}</div>`;
-  } else if (snView === "person") {
-    html += renderSoNoTheoNguoi(sorted);
-  } else {
-    sorted.forEach(kn => html += renderDebtCard(kn));
-  }
+  html += `<div id="sn-results">${renderSoNoResults()}</div>`;
 
   // Extra space so docked action bar never overlaps the last item
   html += `<div style="height:76px"></div>`;
@@ -1548,7 +1563,7 @@ function renderSoNoTheoNguoi(items) {
       : (net < 0 ? `Mình <span class="arrow-badge chi">nợ</span> ${escapeHtml(g.name)}` : `${escapeHtml(g.name)} <span class="arrow-badge hoa">đã hòa</span>`);
 
     return `<div class="debt-card ${cardCls}">
-      <div class="debt-card-top" onclick="toggleDebtGroup('${escapeHtml(g.key).replace(/'/g, "\\'")}')">
+      <div class="debt-card-top" data-group-key="${escapeHtml(g.key)}" onclick="toggleDebtGroup(this.dataset.groupKey)">
         <div style="flex:1;min-width:0">
           <div class="debt-who">${dirHtml}</div>
           <div class="debt-badges">
@@ -1628,12 +1643,21 @@ window.setSnFilter = (f) => { snFilter = f; render(); };
 window.toggleSnFilterPanel = () => { snShowFilter = !snShowFilter; render(); };
 window.onSnSearch = (val) => {
   snSearch = val;
-  render();
-  const el = document.getElementById("sn-search");
-  if (el && val) {
-    el.focus();
-    el.setSelectionRange(val.length, val.length);
-  }
+  const clearBtn = document.getElementById("sn-search-clear");
+  if (clearBtn) clearBtn.classList.toggle("hidden", !val);
+  const res = document.getElementById("sn-results");
+  if (res) res.innerHTML = renderSoNoResults();
+  else render();
+};
+window.clearSnSearch = () => {
+  snSearch = "";
+  const inp = document.getElementById("sn-search");
+  if (inp) { inp.value = ""; inp.focus(); }
+  const clearBtn = document.getElementById("sn-search-clear");
+  if (clearBtn) clearBtn.classList.add("hidden");
+  const res = document.getElementById("sn-results");
+  if (res) res.innerHTML = renderSoNoResults();
+  else render();
 };
 window.toggleDebtGroup = (key) => {
   if (snExpanded.has(key)) snExpanded.delete(key);
@@ -1757,7 +1781,7 @@ window.moTraNhanh = (id) => {
     </div>
 
     <label class="field-label">${laThu ? "Số tiền thu lần này (VNĐ)" : "Số tiền trả lần này (VNĐ)"}</label>
-    <input id="tn-sotien" class="money-input" type="text" inputmode="numeric" placeholder="0" autofocus>
+    <input id="tn-sotien" class="money-input" type="text" inputmode="numeric" placeholder="0">
     <div class="quick-amounts">
       <button type="button" class="quick-pill" onclick="setTnAmount(${Math.floor(st.conLai / 2)})">1/2 (${fmtGon(Math.floor(st.conLai / 2))})</button>
       <button type="button" class="quick-pill" onclick="setTnAmount(${st.conLai})">Hết (${fmtGon(st.conLai)})</button>
@@ -2756,7 +2780,9 @@ window.khoiPhucTuThungRac = async (trashId, btn) => {
       ]);
       thungRacs = thungRacs.filter(t => t.id !== trashId);
       toast("✅ Đã khôi phục!");
-      moThungRac();
+      if (document.getElementById("modal").classList.contains("active") && document.getElementById("modal-title").textContent.startsWith("Thùng rác")) {
+        moThungRac();
+      }
     } catch (e) { toast("Lỗi: " + e.message); }
   });
 };
@@ -2770,7 +2796,9 @@ window.xoaVinhVien = async (trashId, btn) => {
       await deleteDoc(doc(db, "houses", maNha, "thungRac", trashId));
       thungRacs = thungRacs.filter(t => t.id !== trashId);
       toast("Đã xóa vĩnh viễn");
-      moThungRac();
+      if (document.getElementById("modal").classList.contains("active") && document.getElementById("modal-title").textContent.startsWith("Thùng rác")) {
+        moThungRac();
+      }
     } catch (e) { toast("Lỗi: " + e.message); }
   });
 };
@@ -2900,7 +2928,9 @@ window.taoSnapshotThuCong = async (btn) => {
   return withActionLock("make-snap", btn, "⏳ Đang chụp...", async () => {
     await saveLocalSnapshot("Chụp thủ công");
     toast("📸 Đã chụp bản snapshot mới");
-    moLichSuSnapshot();
+    if (document.getElementById("modal").classList.contains("active") && document.getElementById("modal-title").textContent.includes("Bản sao tự động")) {
+      moLichSuSnapshot();
+    }
   });
 };
 
@@ -3095,7 +3125,7 @@ if ("serviceWorker" in navigator) {
   });
   window.addEventListener("load", () => {
     if (navigator.serviceWorker.controller) sessionStorage.setItem("swReady", "1");
-    navigator.serviceWorker.register("./sw.js?v=2.11")
+    navigator.serviceWorker.register("./sw.js?v=2.12")
       .then((reg) => { try { reg.update(); } catch {} })
       .catch(() => {});
   });

@@ -1,9 +1,9 @@
-const CACHE_NAME = "ngansach-v2-11-instant-idempotent";
+const CACHE_NAME = "ngansach-v2-12-mobile-polish";
 const STATIC_ASSETS = [
   "./",
   "./index.html",
-  "./style.css?v=2.11",
-  "./app.js?v=2.11",
+  "./style.css?v=2.12",
+  "./app.js?v=2.12",
   "./manifest.json",
   "./icon.svg"
 ];
