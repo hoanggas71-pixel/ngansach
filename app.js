@@ -1,6 +1,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js";
 import {
-  getFirestore, doc, setDoc, getDoc, updateDoc, deleteDoc,
+  getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+  doc, setDoc, getDoc, updateDoc, deleteDoc,
   collection, onSnapshot, query, getDocs, writeBatch
 } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
 
@@ -14,7 +15,14 @@ const firebaseConfig = {
   appId: "1:408475301014:web:53d6f5f050a5d8fb477eb7"
 };
 const app = initializeApp(firebaseConfig);
-const db = getFirestore(app);
+let db;
+try {
+  db = initializeFirestore(app, {
+    localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+  });
+} catch (e) {
+  db = getFirestore(app);
+}
 
 // ==================== DATA ====================
 const DS_LOAI = [
@@ -168,6 +176,59 @@ async function copyText(text, okMsg = "Đã copy!") {
     document.execCommand("copy");
     document.body.removeChild(ta);
     toast(okMsg);
+  }
+}
+
+// Helper: prevent double-submit / show immediate busy state on any async action
+const _actionLocks = new Set();
+
+function resolveBtn(btn, fallbackSelector) {
+  if (btn && btn.tagName === "BUTTON") return btn;
+  if (fallbackSelector) return document.querySelector(fallbackSelector);
+  return null;
+}
+
+async function withActionLock(key, btn, busyText, fn) {
+  if (_actionLocks.has(key)) return;
+  _actionLocks.add(key);
+  const el = btn && btn.tagName === "BUTTON" ? btn : null;
+  const prevHtml = el ? el.innerHTML : null;
+  if (el) {
+    el.disabled = true;
+    el.classList.add("is-busy");
+    if (busyText) el.textContent = busyText;
+  }
+  try {
+    return await fn();
+  } finally {
+    _actionLocks.delete(key);
+    if (el && el.isConnected) {
+      el.disabled = false;
+      el.classList.remove("is-busy");
+      if (prevHtml !== null) el.innerHTML = prevHtml;
+    }
+  }
+}
+
+// Helper: lock + close instantly for single-doc/optimistic Firestore writes (synced in background)
+function runOptimisticWrite(key, btn, busyText, promiseFn, okMsg, errPrefix = "Lỗi lưu") {
+  if (_actionLocks.has(key)) return false;
+  _actionLocks.add(key);
+  const el = btn && btn.tagName === "BUTTON" ? btn : null;
+  if (el) {
+    el.disabled = true;
+    el.classList.add("is-busy");
+    if (busyText) el.textContent = busyText;
+  }
+  try {
+    Promise.resolve(promiseFn()).catch((e) => {
+      console.error(e);
+      toast(`❌ ${errPrefix}: ${e.message || e}`);
+    });
+    if (okMsg) toast(okMsg);
+    return true;
+  } finally {
+    setTimeout(() => _actionLocks.delete(key), 400);
   }
 }
 
@@ -645,52 +706,59 @@ window.backSetup = () => {
   document.getElementById("setup-vao").classList.add("hidden");
 };
 
-window.taoNha = async () => {
+window.taoNha = async (btn) => {
   const t1 = document.getElementById("inp-ten1").value.trim();
   const t2 = document.getElementById("inp-ten2").value.trim();
   if (!t1 || !t2) return toast("Nhập đủ tên 2 người");
+  const el = resolveBtn(btn, "#setup-tao .btn-primary");
 
-  try {
-    let ma = null;
-    for (let i = 0; i < 6; i++) {
-      const candidate = sinhMaNha();
-      const exists = await getDoc(doc(db, "houses", candidate));
-      if (!exists.exists()) { ma = candidate; break; }
+  return withActionLock("tao-nha", el, "⏳ Đang tạo nhà...", async () => {
+    try {
+      let ma = null;
+      for (let i = 0; i < 6; i++) {
+        const candidate = sinhMaNha();
+        const exists = await getDoc(doc(db, "houses", candidate));
+        if (!exists.exists()) { ma = candidate; break; }
+      }
+      if (!ma) return toast("Không tạo được mã nhà, thử lại");
+
+      await setDoc(doc(db, "houses", ma), {
+        ten: "Nhà của " + t1 + " và " + t2,
+        nguois: [
+          { id: "p1", ten: t1 },
+          { id: "p2", ten: t2 }
+        ],
+        createdAt: Date.now()
+      });
+      maNha = ma;
+      localStorage.setItem("maNha", ma);
+      toast("Đã tạo nhà: " + ma);
+      khoiDongApp();
+    } catch (e) {
+      console.error(e);
+      toast("Lỗi tạo nhà: " + e.message);
     }
-    if (!ma) return toast("Không tạo được mã nhà, thử lại");
-
-    await setDoc(doc(db, "houses", ma), {
-      ten: "Nhà của " + t1 + " và " + t2,
-      nguois: [
-        { id: "p1", ten: t1 },
-        { id: "p2", ten: t2 }
-      ],
-      createdAt: Date.now()
-    });
-    maNha = ma;
-    localStorage.setItem("maNha", ma);
-    toast("Đã tạo nhà: " + ma);
-    khoiDongApp();
-  } catch (e) {
-    console.error(e);
-    toast("Lỗi tạo nhà: " + e.message);
-  }
+  });
 };
 
-window.vaoNha = async () => {
+window.vaoNha = async (btn) => {
   const ma = document.getElementById("inp-ma").value.trim().toUpperCase();
   if (!ma) return toast("Nhập mã nhà");
-  try {
-    const snap = await getDoc(doc(db, "houses", ma));
-    if (!snap.exists()) return toast("Mã nhà không tồn tại");
-    maNha = ma;
-    localStorage.setItem("maNha", ma);
-    toast("Đã vào nhà!");
-    khoiDongApp();
-  } catch (e) {
-    console.error(e);
-    toast("Lỗi: " + e.message);
-  }
+  const el = resolveBtn(btn, "#setup-vao .btn-primary");
+
+  return withActionLock("vao-nha", el, "⏳ Đang vào nhà...", async () => {
+    try {
+      const snap = await getDoc(doc(db, "houses", ma));
+      if (!snap.exists()) return toast("Mã nhà không tồn tại");
+      maNha = ma;
+      localStorage.setItem("maNha", ma);
+      toast("Đã vào nhà!");
+      khoiDongApp();
+    } catch (e) {
+      console.error(e);
+      toast("Lỗi: " + e.message);
+    }
+  });
 };
 
 // ==================== KHỞI ĐỘNG ====================
@@ -967,7 +1035,7 @@ function renderHome() {
   if ((khoanChis.length > 0 || khoanNos.length > 0) && daysSinceBackup >= BACKUP_REMIND_DAYS) {
     html += `<div class="backup-reminder">
       <span>⚠️ ${lastBackupAt ? `${daysSinceBackup} ngày chưa backup` : "Chưa có bản backup nào"}</span>
-      <button class="btn btn-small btn-primary" onclick="xuatBackup()">Backup ngay</button>
+      <button class="btn btn-small btn-primary" onclick="xuatBackup(this)">Backup ngay</button>
     </div>`;
   }
 
@@ -1010,7 +1078,7 @@ function renderHome() {
            </div>
            <div class="big">${fmtVnd(kq.conLai)}</div>`}
     </div>
-    ${!kq.daHoa ? `<button class="btn btn-primary" onclick="tatToanChung()">✅ Tất toán ${kq.soKhoanChuaTT} khoản chung</button>` : ""}
+    ${!kq.daHoa ? `<button class="btn btn-primary" onclick="tatToanChung(this)">✅ Tất toán ${kq.soKhoanChuaTT} khoản chung</button>` : ""}
   </div>`;
 
   if (khoanNos.length > 0) {
@@ -1273,7 +1341,7 @@ function renderTongKet() {
            </div>
            <div class="big">${fmtVnd(kq.conLai)}</div>`}
     </div>
-    ${!kq.daHoa ? `<button class="btn btn-primary" onclick="tatToanChung()">✅ Tất toán ${kq.soKhoanChuaTT} khoản chung</button>` : ""}
+    ${!kq.daHoa ? `<button class="btn btn-primary" onclick="tatToanChung(this)">✅ Tất toán ${kq.soKhoanChuaTT} khoản chung</button>` : ""}
   </div>`;
 
   const theoLoai = {};
@@ -1630,7 +1698,7 @@ window.xemChiTietNo = (id) => {
           <div style="font-weight:700;color:var(--green)">+${fmtVnd(r.soTien)}</div>
           <div class="small-note">${fmtGio(r.ngay)}${r.gc ? " • " + escapeHtml(r.gc) : ""}</div>
         </div>
-        <button class="history-del" title="Hoàn tác lần này" onclick="xoaLanTra('${kn.id}','${r.id}')">✕</button>
+        <button class="history-del" title="Hoàn tác lần này" onclick="xoaLanTra('${kn.id}','${r.id}',this)">✕</button>
       </div>`).join("")}
     </div>
 
@@ -1643,21 +1711,30 @@ window.xemChiTietNo = (id) => {
   moModal("Chi tiết khoản nợ", html);
 };
 
-window.xoaLanTra = async (noId, entryId) => {
+window.xoaLanTra = async (noId, entryId, btn) => {
+  const key = `del-lantra-${noId}-${entryId}`;
+  if (_actionLocks.has(key)) return;
   const kn = khoanNos.find(x => x.id === noId);
   if (!kn) return;
   if (!confirm("Hoàn tác lần thanh toán này?")) return;
   const ls = (kn.lichSuTra || []).filter(r => r.id !== entryId);
   const removed = (kn.lichSuTra || []).find(r => r.id === entryId);
   const newTotal = Math.max(0, (kn.daTraBaoNhieu || 0) - (removed?.soTien || 0));
-  try {
-    await updateDoc(doc(db, "houses", maNha, "khoanNos", noId), {
+  const ok = runOptimisticWrite(
+    key, btn, "...",
+    () => updateDoc(doc(db, "houses", maNha, "khoanNos", noId), {
       lichSuTra: ls,
       daTraBaoNhieu: newTotal
-    });
-    toast("Đã hoàn tác");
-    setTimeout(() => xemChiTietNo(noId), 80);
-  } catch (e) { toast("Lỗi: " + e.message); }
+    }),
+    "Đã hoàn tác",
+    "Lỗi hoàn tác"
+  );
+  if (ok) {
+    // Update local copy immediately so the re-rendered modal reflects the undo right away
+    kn.lichSuTra = ls;
+    kn.daTraBaoNhieu = newTotal;
+    xemChiTietNo(noId);
+  }
 };
 
 // ====== THU / TRẢ NHANH ======
@@ -1691,7 +1768,7 @@ window.moTraNhanh = (id) => {
     <label class="field-label">Ghi chú (tuỳ chọn)</label>
     <input id="tn-gc" placeholder="VD: chuyển khoản VCB...">
 
-    <button class="btn ${laThu ? "btn-green" : "btn-orange"}" onclick="luuTraNhanh()">✅ Xác nhận ${laThu ? "đã thu" : "đã trả"}</button>
+    <button class="btn ${laThu ? "btn-green" : "btn-orange"}" onclick="luuTraNhanh(this)">✅ Xác nhận ${laThu ? "đã thu" : "đã trả"}</button>
   `;
   moModal(laThu ? "Ghi nhận thu nợ" : "Ghi nhận trả nợ", html);
   bindMoneyInput(document.getElementById("tn-sotien"), (v) => { _tnEdit.soTien = v; });
@@ -1708,11 +1785,14 @@ window.addTnAmount = (delta) => {
   window.setTnAmount(next);
 };
 
-window.luuTraNhanh = async () => {
+window.luuTraNhanh = (btn) => {
   const kn = khoanNos.find(x => x.id === _tnEdit.id);
   if (!kn) return;
   const amount = parseMoney(_tnEdit.soTien);
   if (amount <= 0) return toast("Nhập số tiền hợp lệ");
+  const key = `save-tn-${kn.id}`;
+  if (_actionLocks.has(key)) return;
+
   const ngayInp = document.getElementById("tn-ngay");
   const ngay = ngayInp?.value ? localInputToTs(ngayInp.value) : Date.now();
   const gc = (document.getElementById("tn-gc")?.value || "").trim();
@@ -1720,15 +1800,18 @@ window.luuTraNhanh = async () => {
   const ls = Array.isArray(kn.lichSuTra) ? [...kn.lichSuTra] : [];
   ls.push({ id: newId("p"), ngay, soTien: amount, gc });
   const daTraMoi = (kn.daTraBaoNhieu || 0) + amount;
+  const el = resolveBtn(btn, "#modal-body .btn");
 
-  try {
-    await updateDoc(doc(db, "houses", maNha, "khoanNos", kn.id), {
+  const ok = runOptimisticWrite(
+    key, el, "⏳ Đang lưu...",
+    () => updateDoc(doc(db, "houses", maNha, "khoanNos", kn.id), {
       daTraBaoNhieu: daTraMoi,
       lichSuTra: ls
-    });
-    toast(`✅ Đã ${kn.loai === "THU" ? "thu" : "trả"} ${fmtVnd(amount)}`);
-    dongModal();
-  } catch (e) { toast("Lỗi: " + e.message); }
+    }),
+    `✅ Đã ${kn.loai === "THU" ? "thu" : "trả"} ${fmtVnd(amount)}`,
+    "Lỗi lưu"
+  );
+  if (ok) dongModal();
 };
 
 // ====== THÊM / SỬA KHOẢN NỢ ======
@@ -1807,8 +1890,8 @@ function veModalNo() {
     <label class="field-label">Ghi chú</label>
     <textarea id="kn-gc" placeholder="VD: mượn tiền mua đồ...">${escapeHtml(_knEdit.gc)}</textarea>
 
-    <button class="btn btn-primary" onclick="luuNo()">💾 ${_knEdit.id ? "CẬP NHẬT" : "LƯU"}</button>
-    ${_knEdit.id ? `<button class="btn btn-danger" onclick="xoaNo('${_knEdit.id}')">🗑 XÓA</button>` : ""}
+    <button class="btn btn-primary" onclick="luuNo(this)">💾 ${_knEdit.id ? "CẬP NHẬT" : "LƯU"}</button>
+    ${_knEdit.id ? `<button class="btn btn-danger" onclick="xoaNo('${_knEdit.id}',this)">🗑 XÓA</button>` : ""}
   `;
   moModal(_knEdit.id ? "Sửa khoản nợ" : "Thêm khoản nợ", html);
   capNhatPreviewNo();
@@ -1868,7 +1951,8 @@ function capNhatPreviewNo() {
   </div>`;
 }
 
-window.luuNo = async () => {
+window.luuNo = (btn) => {
+  if (_actionLocks.has("save-no")) return;
   const ten = _knEdit.tenNguoiNo.trim();
   const soTien = parseMoney(_knEdit.soTien);
   if (!ten) return toast("Nhập tên người");
@@ -1890,36 +1974,42 @@ window.luuNo = async () => {
     nguoiGhiId: _knEdit.nguoiGhiId || "chung",
     lichSuTra: _knEdit.lichSuTra || []
   };
+  const editId = _knEdit.id;
+  const docId = editId || newId("n");
+  const el = resolveBtn(btn, "#modal-body .btn-primary");
 
-  try {
-    if (_knEdit.id) {
-      await updateDoc(doc(db, "houses", maNha, "khoanNos", _knEdit.id), data);
-      toast("Đã cập nhật khoản nợ");
-    } else {
-      await setDoc(doc(db, "houses", maNha, "khoanNos", newId("n")), data);
-      toast("Đã thêm khoản nợ");
-    }
-    dongModal();
-  } catch (e) { toast("Lỗi: " + e.message); }
+  const ok = runOptimisticWrite(
+    "save-no", el, "⏳ Đang lưu...",
+    () => editId
+      ? updateDoc(doc(db, "houses", maNha, "khoanNos", editId), data)
+      : setDoc(doc(db, "houses", maNha, "khoanNos", docId), data),
+    editId ? "✅ Đã cập nhật khoản nợ" : "✅ Đã thêm khoản nợ",
+    "Lỗi lưu khoản nợ"
+  );
+  if (ok) dongModal();
 };
 
-window.xoaNo = async (id) => {
+window.xoaNo = (id, btn) => {
+  const key = `del-no-${id}`;
+  if (_actionLocks.has(key)) return;
   const kn = khoanNos.find(x => x.id === id);
   if (!kn) return;
   if (!confirm("Chuyển khoản nợ này vào Thùng rác? (Khôi phục được trong 30 ngày)")) return;
-  try {
-    const { id: _ignore, ...raw } = kn;
-    await commitBatchOps([
+  const { id: _ignore, ...raw } = kn;
+  const ok = runOptimisticWrite(
+    key, btn, "⏳ Đang xóa...",
+    () => commitBatchOps([
       {
         type: "set",
         ref: doc(db, "houses", maNha, "thungRac", newId("tr")),
         data: { colType: "khoanNos", origId: id, xoaLuc: Date.now(), label: kn.tenNguoiNo || "Khoản nợ", soTien: kn.soTien || 0, data: raw }
       },
       { type: "delete", ref: doc(db, "houses", maNha, "khoanNos", id) }
-    ]);
-    toast("🗑 Đã chuyển vào Thùng rác (30 ngày)");
-    dongModal();
-  } catch (e) { toast("Lỗi: " + e.message); }
+    ]),
+    "🗑 Đã chuyển vào Thùng rác (30 ngày)",
+    "Lỗi xóa khoản nợ"
+  );
+  if (ok) dongModal();
 };
 
 // ==================== TAB: CÀI ĐẶT ====================
@@ -1942,7 +2032,7 @@ function renderCaiDat() {
     <div class="card-title">👥 Hai người dùng</div>
     <input id="cd-ten1" value="${escapeHtml(p1)}" placeholder="Tên người 1">
     <input id="cd-ten2" value="${escapeHtml(p2)}" placeholder="Tên người 2">
-    <button class="btn btn-primary" onclick="luuTen()">💾 Lưu tên</button>
+    <button class="btn btn-primary" onclick="luuTen(this)">💾 Lưu tên</button>
   </div>
 
   <div class="card">
@@ -1962,7 +2052,7 @@ function renderCaiDat() {
       <button class="btn btn-primary" onclick="luuGsheetConfig()">💾 Lưu link</button>
       <button class="btn btn-soft" onclick="copyAppsScriptCode()">📋 Copy mã Script</button>
     </div>
-    <button class="btn btn-green" onclick="syncGoogleSheets(false)">☁️ Đẩy lên Google Sheets ngay</button>
+    <button class="btn btn-green" onclick="syncGoogleSheets(false,this)">☁️ Đẩy lên Google Sheets ngay</button>
     <div class="switch-row">
       <div class="info">
         <div class="lbl">Tự đồng bộ 1 lần/ngày</div>
@@ -1980,7 +2070,7 @@ function renderCaiDat() {
     <div class="muted" style="margin-bottom:8px">
       ${lastBackupAt ? `Lần xuất gần nhất: <b>${fmtGio(lastBackupAt)}</b>` : "Chưa xuất file backup nào trên máy này."}
     </div>
-    <button class="btn btn-primary" onclick="xuatBackup()">📤 Xuất backup (.json)</button>
+    <button class="btn btn-primary" onclick="xuatBackup(this)">📤 Xuất backup (.json)</button>
     <button class="btn btn-secondary" onclick="xuatCsv()">📊 Xuất Excel / CSV</button>
     <button class="btn btn-soft" onclick="moLichSuSnapshot()">🕒 Bản sao tự động trên máy (${localSnapshots.length})</button>
     <button class="btn btn-soft" onclick="chonFolderBackup()">📁 Chọn folder lưu mặc định</button>
@@ -1990,7 +2080,7 @@ function renderCaiDat() {
   <div class="card">
     <div class="card-title">🗑 Vùng nguy hiểm</div>
     <div class="muted">Xóa toàn bộ dữ liệu (khoản chi, thanh toán, sổ nợ)</div>
-    <button class="btn btn-danger" onclick="xoaHet()">XÓA TOÀN BỘ DỮ LIỆU</button>
+    <button class="btn btn-danger" onclick="xoaHet(this)">XÓA TOÀN BỘ DỮ LIỆU</button>
   </div>
 
   <div class="card">
@@ -2003,29 +2093,36 @@ function renderCaiDat() {
 
 window.copyMaNha = () => copyText(maNha, "Đã copy mã nhà!");
 
-window.luuTen = async () => {
+window.luuTen = async (btn) => {
   const t1 = document.getElementById("cd-ten1").value.trim();
   const t2 = document.getElementById("cd-ten2").value.trim();
   if (!t1 || !t2) return toast("Nhập đủ tên");
-  await updateDoc(doc(db, "houses", maNha), {
-    nguois: [{ id: "p1", ten: t1 }, { id: "p2", ten: t2 }]
+  return withActionLock("luu-ten", btn, "⏳ Đang lưu...", async () => {
+    try {
+      await updateDoc(doc(db, "houses", maNha), {
+        nguois: [{ id: "p1", ten: t1 }, { id: "p2", ten: t2 }]
+      });
+      toast("✅ Đã lưu tên");
+    } catch (e) { toast("Lỗi: " + e.message); }
   });
-  toast("Đã lưu tên");
 };
 
-window.xoaHet = async () => {
+window.xoaHet = async (btn) => {
+  if (_actionLocks.has("xoa-het")) return;
   if (!confirm("XÓA TOÀN BỘ dữ liệu? Không thể hoàn tác!")) return;
   if (!confirm("Xác nhận lần 2: Bạn chắc chắn muốn xóa sạch dữ liệu nhà " + maNha + "?")) return;
-  try {
-    await saveLocalSnapshot("Trước khi xóa hết");
-    const ops = [
-      ...khoanChis.map(k => ({ type: "delete", ref: doc(db, "houses", maNha, "khoanChis", k.id) })),
-      ...thanhToans.map(t => ({ type: "delete", ref: doc(db, "houses", maNha, "thanhToans", t.id) })),
-      ...khoanNos.map(n => ({ type: "delete", ref: doc(db, "houses", maNha, "khoanNos", n.id) }))
-    ];
-    await commitBatchOps(ops);
-    toast("Đã xóa hết! (Đã tự lưu 1 bản snapshot phòng hờ trên máy)");
-  } catch (e) { toast("Lỗi: " + e.message); }
+  return withActionLock("xoa-het", btn, "⏳ Đang xóa...", async () => {
+    try {
+      await saveLocalSnapshot("Trước khi xóa hết");
+      const ops = [
+        ...khoanChis.map(k => ({ type: "delete", ref: doc(db, "houses", maNha, "khoanChis", k.id) })),
+        ...thanhToans.map(t => ({ type: "delete", ref: doc(db, "houses", maNha, "thanhToans", t.id) })),
+        ...khoanNos.map(n => ({ type: "delete", ref: doc(db, "houses", maNha, "khoanNos", n.id) }))
+      ];
+      await commitBatchOps(ops);
+      toast("Đã xóa hết! (Đã tự lưu 1 bản snapshot phòng hờ trên máy)");
+    } catch (e) { toast("Lỗi: " + e.message); }
+  });
 };
 
 window.thoatNha = () => {
@@ -2034,20 +2131,23 @@ window.thoatNha = () => {
   location.reload();
 };
 
-window.tatToanChung = async () => {
+window.tatToanChung = async (btn) => {
+  if (_actionLocks.has("tat-toan")) return;
   const tu = dauThang(thangHienTai), den = dauThangSau(thangHienTai);
   const ds = khoanChis.filter(k => k.chiaDeu && !k.daThanhToanRieng && trongKhoang(k.ngay, tu, den));
   if (ds.length === 0) return toast("Không có khoản nào cần tất toán");
   if (!confirm(`Đánh dấu ${ds.length} khoản chi chung tháng ${thangHienTai.getMonth() + 1} là đã thanh toán?`)) return;
-  try {
-    const ops = ds.map(k => ({
-      type: "update",
-      ref: doc(db, "houses", maNha, "khoanChis", k.id),
-      data: { daThanhToanRieng: true }
-    }));
-    await commitBatchOps(ops);
-    toast(`✅ Đã tất toán ${ds.length} khoản`);
-  } catch (e) { toast("Lỗi: " + e.message); }
+  return withActionLock("tat-toan", btn, "⏳ Đang tất toán...", async () => {
+    try {
+      const ops = ds.map(k => ({
+        type: "update",
+        ref: doc(db, "houses", maNha, "khoanChis", k.id),
+        data: { daThanhToanRieng: true }
+      }));
+      await commitBatchOps(ops);
+      toast(`✅ Đã tất toán ${ds.length} khoản`);
+    } catch (e) { toast("Lỗi: " + e.message); }
+  });
 };
 
 // ==================== MODAL ====================
@@ -2123,8 +2223,8 @@ function veModalKhoanChi(title) {
     <label class="field-label">Ghi chú</label>
     <textarea id="kc-gc" placeholder="Tuỳ chọn...">${escapeHtml(_kcEdit.gc)}</textarea>
 
-    <button class="btn btn-primary" onclick="luuKhoanChi()">💾 LƯU</button>
-    ${_kcEdit.id ? `<button class="btn btn-danger" onclick="xoaKhoanChi('${_kcEdit.id}')">🗑 XÓA</button>` : ""}
+    <button class="btn btn-primary" onclick="luuKhoanChi(this)">💾 LƯU</button>
+    ${_kcEdit.id ? `<button class="btn btn-danger" onclick="xoaKhoanChi('${_kcEdit.id}',this)">🗑 XÓA</button>` : ""}
   `;
   moModal(title, html);
   capNhatKcSub();
@@ -2165,7 +2265,8 @@ function capNhatKcSub() {
   el.textContent = _kcEdit.chiaDeu ? "Mỗi người chịu 50%" : `${p} chịu hết`;
 }
 
-window.luuKhoanChi = async () => {
+window.luuKhoanChi = (btn) => {
+  if (_actionLocks.has("save-kc")) return;
   const ngayInp = document.getElementById("kc-ngay-input");
   if (ngayInp?.value) _kcEdit.ngay = localInputToTs(ngayInp.value);
 
@@ -2182,36 +2283,42 @@ window.luuKhoanChi = async () => {
     gc: _kcEdit.gc.trim(),
     daThanhToanRieng: _kcEdit.id ? !!_kcEdit.daThanhToanRieng : false
   };
+  const editId = _kcEdit.id;
+  const docId = editId || newId("c");
+  const el = resolveBtn(btn, "#modal-body .btn-primary");
 
-  try {
-    if (_kcEdit.id) {
-      await updateDoc(doc(db, "houses", maNha, "khoanChis", _kcEdit.id), data);
-      toast("Đã cập nhật");
-    } else {
-      await setDoc(doc(db, "houses", maNha, "khoanChis", newId("c")), data);
-      toast("Đã thêm");
-    }
-    dongModal();
-  } catch (e) { toast("Lỗi: " + e.message); }
+  const ok = runOptimisticWrite(
+    "save-kc", el, "⏳ Đang lưu...",
+    () => editId
+      ? updateDoc(doc(db, "houses", maNha, "khoanChis", editId), data)
+      : setDoc(doc(db, "houses", maNha, "khoanChis", docId), data),
+    editId ? "✅ Đã cập nhật" : "✅ Đã thêm khoản chi",
+    "Lỗi lưu khoản chi"
+  );
+  if (ok) dongModal();
 };
 
-window.xoaKhoanChi = async (id) => {
+window.xoaKhoanChi = (id, btn) => {
+  const key = `del-kc-${id}`;
+  if (_actionLocks.has(key)) return;
   const k = khoanChis.find(x => x.id === id);
   if (!k) return;
   if (!confirm("Chuyển khoản chi này vào Thùng rác? (Khôi phục được trong 30 ngày)")) return;
-  try {
-    const { id: _ignore, ...raw } = k;
-    await commitBatchOps([
+  const { id: _ignore, ...raw } = k;
+  const ok = runOptimisticWrite(
+    key, btn, "⏳ Đang xóa...",
+    () => commitBatchOps([
       {
         type: "set",
         ref: doc(db, "houses", maNha, "thungRac", newId("tr")),
         data: { colType: "khoanChis", origId: id, xoaLuc: Date.now(), label: k.ten || "Khoản chi", soTien: k.soTien || 0, data: raw }
       },
       { type: "delete", ref: doc(db, "houses", maNha, "khoanChis", id) }
-    ]);
-    toast("🗑 Đã chuyển vào Thùng rác (30 ngày)");
-    dongModal();
-  } catch (e) { toast("Lỗi: " + e.message); }
+    ]),
+    "🗑 Đã chuyển vào Thùng rác (30 ngày)",
+    "Lỗi xóa khoản chi"
+  );
+  if (ok) dongModal();
 };
 
 // ====== CHI TIẾT KHOẢN CHI ======
@@ -2244,7 +2351,7 @@ window.xemChiTiet = (id) => {
         <div style="font-weight:800;color:var(--green)">✅ Đã thanh toán</div>
         <div class="muted">Khoản này đã tất toán, không còn trong bù trừ</div>
       </div>
-      <button class="btn btn-secondary" onclick="boDanhDau('${k.id}')">↩️ Bỏ đánh dấu</button>`;
+      <button class="btn btn-secondary" onclick="boDanhDau('${k.id}',this)">↩️ Bỏ đánh dấu</button>`;
     } else {
       const tienLe = Math.round((k.soTien || 0) / 2);
       html += `<div class="card" style="background:var(--surface-var);border:none;margin-top:12px">
@@ -2252,7 +2359,7 @@ window.xemChiTiet = (id) => {
         <div class="card-row"><span>${escapeHtml(nguoi)} đã trả</span><span class="val">${fmtVnd(k.soTien)}</span></div>
         <div class="card-row"><span>${escapeHtml(nguoiKia)} cần trả</span><span class="val" style="color:var(--primary)">${fmtVnd(tienLe)}</span></div>
       </div>
-      <button class="btn btn-primary" onclick="danhDauDaTT('${k.id}')">✅ Đánh dấu đã thanh toán</button>`;
+      <button class="btn btn-primary" onclick="danhDauDaTT('${k.id}',this)">✅ Đánh dấu đã thanh toán</button>`;
     }
   } else {
     html += `<div class="status-box" style="background:var(--surface-var);margin-top:12px">
@@ -2281,16 +2388,24 @@ window.suaKhoanChi = (id) => {
   veModalKhoanChi("Sửa khoản chi");
 };
 
-window.danhDauDaTT = async (id) => {
-  await updateDoc(doc(db, "houses", maNha, "khoanChis", id), { daThanhToanRieng: true });
-  toast("✅ Đã đánh dấu");
-  dongModal();
+window.danhDauDaTT = (id, btn) => {
+  const ok = runOptimisticWrite(
+    `tt-kc-${id}`, btn, "⏳ Đang lưu...",
+    () => updateDoc(doc(db, "houses", maNha, "khoanChis", id), { daThanhToanRieng: true }),
+    "✅ Đã đánh dấu",
+    "Lỗi cập nhật"
+  );
+  if (ok) dongModal();
 };
 
-window.boDanhDau = async (id) => {
-  await updateDoc(doc(db, "houses", maNha, "khoanChis", id), { daThanhToanRieng: false });
-  toast("Đã bỏ đánh dấu");
-  dongModal();
+window.boDanhDau = (id, btn) => {
+  const ok = runOptimisticWrite(
+    `tt-kc-${id}`, btn, "⏳ Đang lưu...",
+    () => updateDoc(doc(db, "houses", maNha, "khoanChis", id), { daThanhToanRieng: false }),
+    "Đã bỏ đánh dấu",
+    "Lỗi cập nhật"
+  );
+  if (ok) dongModal();
 };
 
 // ==================== EXPORT CSV ====================
@@ -2395,91 +2510,94 @@ async function chonFolderBackup() {
 }
 window.chonFolderBackup = chonFolderBackup;
 
-window.xuatBackup = async () => {
+window.xuatBackup = async (btn) => {
   if (!maNha) return toast("Chưa vào nhà nào");
-  try {
-    toast("⏳ Đang chuẩn bị backup...");
-    const [kcSnap, ttSnap, knSnap, houseSnap] = await Promise.all([
-      getDocs(collection(db, "houses", maNha, "khoanChis")),
-      getDocs(collection(db, "houses", maNha, "thanhToans")),
-      getDocs(collection(db, "houses", maNha, "khoanNos")),
-      getDoc(doc(db, "houses", maNha))
-    ]);
+  return withActionLock("export-backup", btn, "⏳ Đang xuất...", async () => {
+    try {
+      toast("⏳ Đang chuẩn bị backup...");
+      const [kcSnap, ttSnap, knSnap, houseSnap] = await Promise.all([
+        getDocs(collection(db, "houses", maNha, "khoanChis")),
+        getDocs(collection(db, "houses", maNha, "thanhToans")),
+        getDocs(collection(db, "houses", maNha, "khoanNos")),
+        getDoc(doc(db, "houses", maNha))
+      ]);
 
-    const houseData = houseSnap.exists() ? houseSnap.data() : {};
-    const nguois = houseData.nguois || [];
-    const now = Date.now();
-    const personIdToNum = (pid) => (pid === "p2" || pid === 2 || pid === "2") ? 2 : 1;
+      const houseData = houseSnap.exists() ? houseSnap.data() : {};
+      const nguois = houseData.nguois || [];
+      const now = Date.now();
+      const personIdToNum = (pid) => (pid === "p2" || pid === 2 || pid === "2") ? 2 : 1;
 
-    const data = {
-      nguois: nguois.map((n, i) => ({ id: i + 1, ten: n.ten || (i === 0 ? "Người 1" : "Người 2") })),
-      kcs: kcSnap.docs.map((d, i) => {
-        const x = d.data();
-        return {
-          id: now + i, ten: x.ten || "", soTien: x.soTien || 0, loai: x.loai || "KHAC",
-          nguoiTraId: personIdToNum(x.nguoiTraId), chiaDeu: !!x.chiaDeu,
-          ngay: x.ngay || now, gc: x.gc || "", daTTRieng: !!x.daThanhToanRieng
-        };
-      }),
-      tts: ttSnap.docs.map((d, i) => {
-        const x = d.data();
-        return {
-          id: now + 1000000 + i,
-          nguoiGuiId: personIdToNum(x.nguoiGuiId),
-          nguoiNhanId: personIdToNum(x.nguoiNhanId),
-          soTien: x.soTien || 0, ngay: x.ngay || now, gc: x.gc || ""
-        };
-      }),
-      kns: knSnap.docs.map((d, i) => {
-        const x = d.data();
-        return {
-          id: now + 2000000 + i, loai: x.loai || "THU", tenNguoiNo: x.tenNguoiNo || "",
-          soTien: x.soTien || 0, ngay: x.ngay || now, gc: x.gc || "",
-          daTraBaoNhieu: x.daTraBaoNhieu || 0,
-          hanTra: x.hanTra || null,
-          nguoiGhiId: x.nguoiGhiId || "chung",
-          lichSuTra: Array.isArray(x.lichSuTra) ? x.lichSuTra : []
-        };
-      })
-    };
+      const data = {
+        nguois: nguois.map((n, i) => ({ id: i + 1, ten: n.ten || (i === 0 ? "Người 1" : "Người 2") })),
+        kcs: kcSnap.docs.map((d, i) => {
+          const x = d.data();
+          return {
+            id: now + i, ten: x.ten || "", soTien: x.soTien || 0, loai: x.loai || "KHAC",
+            nguoiTraId: personIdToNum(x.nguoiTraId), chiaDeu: !!x.chiaDeu,
+            ngay: x.ngay || now, gc: x.gc || "", daTTRieng: !!x.daThanhToanRieng
+          };
+        }),
+        tts: ttSnap.docs.map((d, i) => {
+          const x = d.data();
+          return {
+            id: now + 1000000 + i,
+            nguoiGuiId: personIdToNum(x.nguoiGuiId),
+            nguoiNhanId: personIdToNum(x.nguoiNhanId),
+            soTien: x.soTien || 0, ngay: x.ngay || now, gc: x.gc || ""
+          };
+        }),
+        kns: knSnap.docs.map((d, i) => {
+          const x = d.data();
+          return {
+            id: now + 2000000 + i, loai: x.loai || "THU", tenNguoiNo: x.tenNguoiNo || "",
+            soTien: x.soTien || 0, ngay: x.ngay || now, gc: x.gc || "",
+            daTraBaoNhieu: x.daTraBaoNhieu || 0,
+            hanTra: x.hanTra || null,
+            nguoiGhiId: x.nguoiGhiId || "chung",
+            lichSuTra: Array.isArray(x.lichSuTra) ? x.lichSuTra : []
+          };
+        })
+      };
 
-    const json = JSON.stringify(data, null, 2);
-    const d = new Date();
-    const ten = `ngansach_${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}_${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}${String(d.getSeconds()).padStart(2, "0")}.json`;
-    lastBackupAt = Date.now();
-    localStorage.setItem("lastBackupAt", String(lastBackupAt));
+      const json = JSON.stringify(data, null, 2);
+      const d = new Date();
+      const ten = `ngansach_${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}_${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}${String(d.getSeconds()).padStart(2, "0")}.json`;
+      lastBackupAt = Date.now();
+      localStorage.setItem("lastBackupAt", String(lastBackupAt));
 
-    const handle = await getFolderHandle();
-    if (handle) {
-      try {
-        let perm = await handle.queryPermission({ mode: "readwrite" });
-        if (perm !== "granted") perm = await handle.requestPermission({ mode: "readwrite" });
-        if (perm === "granted") {
-          const fh = await handle.getFileHandle(ten, { create: true });
-          const w = await fh.createWritable();
-          await w.write(json);
-          await w.close();
-          toast(`✅ Đã lưu vào "${handle.name}": ${ten}`);
-          return;
-        }
-      } catch (e) { console.warn("Lỗi lưu folder:", e); }
+      const handle = await getFolderHandle();
+      if (handle) {
+        try {
+          let perm = await handle.queryPermission({ mode: "readwrite" });
+          if (perm !== "granted") perm = await handle.requestPermission({ mode: "readwrite" });
+          if (perm === "granted") {
+            const fh = await handle.getFileHandle(ten, { create: true });
+            const w = await fh.createWritable();
+            await w.write(json);
+            await w.close();
+            toast(`✅ Đã lưu vào "${handle.name}": ${ten}`);
+            return;
+          }
+        } catch (e) { console.warn("Lỗi lưu folder:", e); }
+      }
+
+      const blob = new Blob([json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = ten;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast(`✅ Đã tải backup: ${ten}`);
+    } catch (e) {
+      console.error(e);
+      toast("❌ Lỗi: " + e.message);
     }
-
-    const blob = new Blob([json], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url; a.download = ten;
-    document.body.appendChild(a); a.click(); document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    toast(`✅ Đã tải backup: ${ten}`);
-  } catch (e) {
-    console.error(e);
-    toast("❌ Lỗi: " + e.message);
-  }
+  });
 };
 
 window.nhapBackup = () => {
   if (!maNha) return toast("Chưa vào nhà nào");
+  if (_actionLocks.has("import-backup")) return toast("⏳ Đang phục hồi file khác...");
   const input = document.createElement("input");
   input.type = "file";
   input.accept = ".json,application/json";
@@ -2488,88 +2606,90 @@ window.nhapBackup = () => {
     if (!file) return;
     if (!confirm("⚠️ Phục hồi sẽ THAY THẾ toàn bộ dữ liệu hiện tại. Tiếp tục?")) return;
 
-    try {
-      const data = JSON.parse(await file.text());
-      let nguoisRaw, kcsRaw, ttsRaw, knsRaw;
-      if (data.kcs && data.nguois) {
-        nguoisRaw = data.nguois; kcsRaw = data.kcs; ttsRaw = data.tts || []; knsRaw = data.kns || [];
-      } else if (data.khoanChis) {
-        nguoisRaw = data.house?.nguois || []; kcsRaw = data.khoanChis; ttsRaw = data.thanhToans || []; knsRaw = data.khoanNos || [];
-      } else {
-        return toast("❌ File không hợp lệ");
+    await withActionLock("import-backup", null, null, async () => {
+      try {
+        const data = JSON.parse(await file.text());
+        let nguoisRaw, kcsRaw, ttsRaw, knsRaw;
+        if (data.kcs && data.nguois) {
+          nguoisRaw = data.nguois; kcsRaw = data.kcs; ttsRaw = data.tts || []; knsRaw = data.kns || [];
+        } else if (data.khoanChis) {
+          nguoisRaw = data.house?.nguois || []; kcsRaw = data.khoanChis; ttsRaw = data.thanhToans || []; knsRaw = data.khoanNos || [];
+        } else {
+          return toast("❌ File không hợp lệ");
+        }
+
+        toast("⏳ Đang phục hồi...");
+        await saveLocalSnapshot("Trước khi phục hồi file");
+        const numToPId = (n) => (n === "p2" || parseInt(n, 10) === 2) ? "p2" : "p1";
+
+        const [kcCu, ttCu, knCu] = await Promise.all([
+          getDocs(collection(db, "houses", maNha, "khoanChis")),
+          getDocs(collection(db, "houses", maNha, "thanhToans")),
+          getDocs(collection(db, "houses", maNha, "khoanNos"))
+        ]);
+
+        // Write new docs in batches FIRST, then delete old docs so a mid-failure never wipes everything
+        const writeOps = [];
+        kcsRaw.forEach((kc, i) => {
+          writeOps.push({
+            type: "set",
+            ref: doc(db, "houses", maNha, "khoanChis", newId("c" + i)),
+            data: {
+              ten: kc.ten || "", soTien: kc.soTien || 0, loai: kc.loai || "KHAC",
+              nguoiTraId: numToPId(kc.nguoiTraId), chiaDeu: !!kc.chiaDeu,
+              ngay: kc.ngay || Date.now(), gc: kc.gc || "",
+              daThanhToanRieng: !!(kc.daTTRieng || kc.daThanhToanRieng)
+            }
+          });
+        });
+        ttsRaw.forEach((tt, i) => {
+          writeOps.push({
+            type: "set",
+            ref: doc(db, "houses", maNha, "thanhToans", newId("t" + i)),
+            data: {
+              nguoiGuiId: numToPId(tt.nguoiGuiId), nguoiNhanId: numToPId(tt.nguoiNhanId),
+              soTien: tt.soTien || 0, ngay: tt.ngay || Date.now(), gc: tt.gc || ""
+            }
+          });
+        });
+        knsRaw.forEach((kn, i) => {
+          writeOps.push({
+            type: "set",
+            ref: doc(db, "houses", maNha, "khoanNos", newId("n" + i)),
+            data: {
+              loai: kn.loai || "THU", tenNguoiNo: kn.tenNguoiNo || "",
+              soTien: kn.soTien || 0, ngay: kn.ngay || Date.now(), gc: kn.gc || "",
+              daTraBaoNhieu: kn.daTraBaoNhieu || 0,
+              hanTra: kn.hanTra || null,
+              nguoiGhiId: kn.nguoiGhiId || "chung",
+              lichSuTra: Array.isArray(kn.lichSuTra) ? kn.lichSuTra : []
+            }
+          });
+        });
+        await commitBatchOps(writeOps);
+
+        const deleteOps = [
+          ...kcCu.docs.map(d => ({ type: "delete", ref: doc(db, "houses", maNha, "khoanChis", d.id) })),
+          ...ttCu.docs.map(d => ({ type: "delete", ref: doc(db, "houses", maNha, "thanhToans", d.id) })),
+          ...knCu.docs.map(d => ({ type: "delete", ref: doc(db, "houses", maNha, "khoanNos", d.id) }))
+        ];
+        await commitBatchOps(deleteOps);
+
+        if (nguoisRaw.length >= 2) {
+          await updateDoc(doc(db, "houses", maNha), {
+            nguois: [
+              { id: "p1", ten: nguoisRaw[0].ten || "Người 1" },
+              { id: "p2", ten: nguoisRaw[1].ten || "Người 2" }
+            ]
+          });
+        }
+
+        toast(`✅ Đã phục hồi: ${kcsRaw.length} khoản chi, ${knsRaw.length} khoản nợ`);
+      } catch (e) {
+        console.error(e);
+        toast("❌ Lỗi: " + e.message);
       }
-
-      toast("⏳ Đang phục hồi...");
-      await saveLocalSnapshot("Trước khi phục hồi file");
-      const numToPId = (n) => (n === "p2" || parseInt(n, 10) === 2) ? "p2" : "p1";
-
-      const [kcCu, ttCu, knCu] = await Promise.all([
-        getDocs(collection(db, "houses", maNha, "khoanChis")),
-        getDocs(collection(db, "houses", maNha, "thanhToans")),
-        getDocs(collection(db, "houses", maNha, "khoanNos"))
-      ]);
-
-      // Write new docs in batches FIRST, then delete old docs so a mid-failure never wipes everything
-      const writeOps = [];
-      kcsRaw.forEach((kc, i) => {
-        writeOps.push({
-          type: "set",
-          ref: doc(db, "houses", maNha, "khoanChis", newId("c" + i)),
-          data: {
-            ten: kc.ten || "", soTien: kc.soTien || 0, loai: kc.loai || "KHAC",
-            nguoiTraId: numToPId(kc.nguoiTraId), chiaDeu: !!kc.chiaDeu,
-            ngay: kc.ngay || Date.now(), gc: kc.gc || "",
-            daThanhToanRieng: !!(kc.daTTRieng || kc.daThanhToanRieng)
-          }
-        });
-      });
-      ttsRaw.forEach((tt, i) => {
-        writeOps.push({
-          type: "set",
-          ref: doc(db, "houses", maNha, "thanhToans", newId("t" + i)),
-          data: {
-            nguoiGuiId: numToPId(tt.nguoiGuiId), nguoiNhanId: numToPId(tt.nguoiNhanId),
-            soTien: tt.soTien || 0, ngay: tt.ngay || Date.now(), gc: tt.gc || ""
-          }
-        });
-      });
-      knsRaw.forEach((kn, i) => {
-        writeOps.push({
-          type: "set",
-          ref: doc(db, "houses", maNha, "khoanNos", newId("n" + i)),
-          data: {
-            loai: kn.loai || "THU", tenNguoiNo: kn.tenNguoiNo || "",
-            soTien: kn.soTien || 0, ngay: kn.ngay || Date.now(), gc: kn.gc || "",
-            daTraBaoNhieu: kn.daTraBaoNhieu || 0,
-            hanTra: kn.hanTra || null,
-            nguoiGhiId: kn.nguoiGhiId || "chung",
-            lichSuTra: Array.isArray(kn.lichSuTra) ? kn.lichSuTra : []
-          }
-        });
-      });
-      await commitBatchOps(writeOps);
-
-      const deleteOps = [
-        ...kcCu.docs.map(d => ({ type: "delete", ref: doc(db, "houses", maNha, "khoanChis", d.id) })),
-        ...ttCu.docs.map(d => ({ type: "delete", ref: doc(db, "houses", maNha, "thanhToans", d.id) })),
-        ...knCu.docs.map(d => ({ type: "delete", ref: doc(db, "houses", maNha, "khoanNos", d.id) }))
-      ];
-      await commitBatchOps(deleteOps);
-
-      if (nguoisRaw.length >= 2) {
-        await updateDoc(doc(db, "houses", maNha), {
-          nguois: [
-            { id: "p1", ten: nguoisRaw[0].ten || "Người 1" },
-            { id: "p2", ten: nguoisRaw[1].ten || "Người 2" }
-          ]
-        });
-      }
-
-      toast(`✅ Đã phục hồi: ${kcsRaw.length} khoản chi, ${knsRaw.length} khoản nợ`);
-    } catch (e) {
-      console.error(e);
-      toast("❌ Lỗi: " + e.message);
-    }
+    });
   };
   input.click();
 };
@@ -2592,48 +2712,59 @@ window.moThungRac = () => {
           <div class="small-note">${fmtVnd(item.soTien || 0)} • còn ${daysLeft} ngày</div>
         </div>
         <div class="backup-row-actions">
-          <button class="btn btn-small btn-green" onclick="khoiPhucTuThungRac('${item.id}')">↩ Khôi phục</button>
-          <button class="btn btn-small btn-danger" onclick="xoaVinhVien('${item.id}')">✕</button>
+          <button class="btn btn-small btn-green" onclick="khoiPhucTuThungRac('${item.id}',this)">↩ Khôi phục</button>
+          <button class="btn btn-small btn-danger" onclick="xoaVinhVien('${item.id}',this)">✕</button>
         </div>
       </div>`;
     });
-    html += `<button class="btn btn-danger" onclick="donSachThungRac()">🧹 Dọn sạch thùng rác</button>`;
+    html += `<button class="btn btn-danger" onclick="donSachThungRac(this)">🧹 Dọn sạch thùng rác</button>`;
   }
   moModal(`Thùng rác (${sorted.length})`, html);
 };
 
-window.khoiPhucTuThungRac = async (trashId) => {
+window.khoiPhucTuThungRac = async (trashId, btn) => {
   const item = thungRacs.find(x => x.id === trashId);
   if (!item || !item.data) return;
-  try {
-    const colName = item.colType === "khoanNos" ? "khoanNos" : "khoanChis";
-    const docId = item.origId || newId("r");
-    await commitBatchOps([
-      { type: "set", ref: doc(db, "houses", maNha, colName, docId), data: item.data },
-      { type: "delete", ref: doc(db, "houses", maNha, "thungRac", trashId) }
-    ]);
-    toast("✅ Đã khôi phục!");
-    setTimeout(() => moThungRac(), 120);
-  } catch (e) { toast("Lỗi: " + e.message); }
+  return withActionLock(`restore-trash-${trashId}`, btn, "⏳...", async () => {
+    try {
+      const colName = item.colType === "khoanNos" ? "khoanNos" : "khoanChis";
+      const docId = item.origId || newId("r");
+      await commitBatchOps([
+        { type: "set", ref: doc(db, "houses", maNha, colName, docId), data: item.data },
+        { type: "delete", ref: doc(db, "houses", maNha, "thungRac", trashId) }
+      ]);
+      thungRacs = thungRacs.filter(t => t.id !== trashId);
+      toast("✅ Đã khôi phục!");
+      moThungRac();
+    } catch (e) { toast("Lỗi: " + e.message); }
+  });
 };
 
-window.xoaVinhVien = async (trashId) => {
+window.xoaVinhVien = async (trashId, btn) => {
+  const key = `del-trash-${trashId}`;
+  if (_actionLocks.has(key)) return;
   if (!confirm("Xóa vĩnh viễn mục này? Không thể khôi phục!")) return;
-  try {
-    await deleteDoc(doc(db, "houses", maNha, "thungRac", trashId));
-    toast("Đã xóa vĩnh viễn");
-    setTimeout(() => moThungRac(), 120);
-  } catch (e) { toast("Lỗi: " + e.message); }
+  return withActionLock(key, btn, "...", async () => {
+    try {
+      await deleteDoc(doc(db, "houses", maNha, "thungRac", trashId));
+      thungRacs = thungRacs.filter(t => t.id !== trashId);
+      toast("Đã xóa vĩnh viễn");
+      moThungRac();
+    } catch (e) { toast("Lỗi: " + e.message); }
+  });
 };
 
-window.donSachThungRac = async () => {
+window.donSachThungRac = async (btn) => {
+  if (_actionLocks.has("empty-trash")) return;
   if (thungRacs.length === 0) return;
   if (!confirm(`Xóa vĩnh viễn tất cả ${thungRacs.length} mục trong thùng rác?`)) return;
-  try {
-    await commitBatchOps(thungRacs.map(t => ({ type: "delete", ref: doc(db, "houses", maNha, "thungRac", t.id) })));
-    toast("🧹 Đã dọn sạch thùng rác");
-    dongModal();
-  } catch (e) { toast("Lỗi: " + e.message); }
+  return withActionLock("empty-trash", btn, "⏳ Đang dọn...", async () => {
+    try {
+      await commitBatchOps(thungRacs.map(t => ({ type: "delete", ref: doc(db, "houses", maNha, "thungRac", t.id) })));
+      toast("🧹 Đã dọn sạch thùng rác");
+      dongModal();
+    } catch (e) { toast("Lỗi: " + e.message); }
+  });
 };
 
 async function autoPurgeExpiredTrash() {
@@ -2735,19 +2866,21 @@ window.moLichSuSnapshot = async () => {
         </div>
         <div class="backup-row-actions">
           <button class="btn btn-small btn-soft" onclick="taiSnapshotJson('${s.id}')">⬇</button>
-          <button class="btn btn-small btn-primary" onclick="khoiPhucSnapshot('${s.id}')">Khôi phục</button>
+          <button class="btn btn-small btn-primary" onclick="khoiPhucSnapshot('${s.id}',this)">Khôi phục</button>
         </div>
       </div>`;
     });
   }
-  html += `<button class="btn btn-secondary" onclick="taoSnapshotThuCong()">📸 Chụp 1 bản ngay bây giờ</button>`;
+  html += `<button class="btn btn-secondary" onclick="taoSnapshotThuCong(this)">📸 Chụp 1 bản ngay bây giờ</button>`;
   moModal("Bản sao tự động trên máy", html);
 };
 
-window.taoSnapshotThuCong = async () => {
-  await saveLocalSnapshot("Chụp thủ công");
-  toast("📸 Đã chụp bản snapshot mới");
-  moLichSuSnapshot();
+window.taoSnapshotThuCong = async (btn) => {
+  return withActionLock("make-snap", btn, "⏳ Đang chụp...", async () => {
+    await saveLocalSnapshot("Chụp thủ công");
+    toast("📸 Đã chụp bản snapshot mới");
+    moLichSuSnapshot();
+  });
 };
 
 window.taiSnapshotJson = (snapId) => {
@@ -2762,32 +2895,36 @@ window.taiSnapshotJson = (snapId) => {
   toast("Đã tải snapshot (.json)");
 };
 
-window.khoiPhucSnapshot = async (snapId) => {
+window.khoiPhucSnapshot = async (snapId, btn) => {
+  const key = `restore-snap-${snapId}`;
+  if (_actionLocks.has(key)) return;
   const s = localSnapshots.find(x => x.id === snapId);
   if (!s) return;
   if (!confirm(`Khôi phục bản lúc ${fmtGio(s.createdAt)}? Dữ liệu hiện tại sẽ được thay thế.`)) return;
-  try {
-    toast("⏳ Đang khôi phục snapshot...");
-    const [kcCu, ttCu, knCu] = await Promise.all([
-      getDocs(collection(db, "houses", maNha, "khoanChis")),
-      getDocs(collection(db, "houses", maNha, "thanhToans")),
-      getDocs(collection(db, "houses", maNha, "khoanNos"))
-    ]);
-    const writeOps = [
-      ...(s.khoanChis || []).map((k, i) => ({ type: "set", ref: doc(db, "houses", maNha, "khoanChis", newId("sc" + i)), data: k })),
-      ...(s.thanhToans || []).map((t, i) => ({ type: "set", ref: doc(db, "houses", maNha, "thanhToans", newId("st" + i)), data: t })),
-      ...(s.khoanNos || []).map((n, i) => ({ type: "set", ref: doc(db, "houses", maNha, "khoanNos", newId("sn" + i)), data: n }))
-    ];
-    await commitBatchOps(writeOps);
-    const delOps = [
-      ...kcCu.docs.map(d => ({ type: "delete", ref: doc(db, "houses", maNha, "khoanChis", d.id) })),
-      ...ttCu.docs.map(d => ({ type: "delete", ref: doc(db, "houses", maNha, "thanhToans", d.id) })),
-      ...knCu.docs.map(d => ({ type: "delete", ref: doc(db, "houses", maNha, "khoanNos", d.id) }))
-    ];
-    await commitBatchOps(delOps);
-    toast("✅ Đã khôi phục snapshot!");
-    dongModal();
-  } catch (e) { toast("Lỗi: " + e.message); }
+  return withActionLock(key, btn, "⏳ Đang khôi phục...", async () => {
+    try {
+      toast("⏳ Đang khôi phục snapshot...");
+      const [kcCu, ttCu, knCu] = await Promise.all([
+        getDocs(collection(db, "houses", maNha, "khoanChis")),
+        getDocs(collection(db, "houses", maNha, "thanhToans")),
+        getDocs(collection(db, "houses", maNha, "khoanNos"))
+      ]);
+      const writeOps = [
+        ...(s.khoanChis || []).map((k, i) => ({ type: "set", ref: doc(db, "houses", maNha, "khoanChis", newId("sc" + i)), data: k })),
+        ...(s.thanhToans || []).map((t, i) => ({ type: "set", ref: doc(db, "houses", maNha, "thanhToans", newId("st" + i)), data: t })),
+        ...(s.khoanNos || []).map((n, i) => ({ type: "set", ref: doc(db, "houses", maNha, "khoanNos", newId("sn" + i)), data: n }))
+      ];
+      await commitBatchOps(writeOps);
+      const delOps = [
+        ...kcCu.docs.map(d => ({ type: "delete", ref: doc(db, "houses", maNha, "khoanChis", d.id) })),
+        ...ttCu.docs.map(d => ({ type: "delete", ref: doc(db, "houses", maNha, "thanhToans", d.id) })),
+        ...knCu.docs.map(d => ({ type: "delete", ref: doc(db, "houses", maNha, "khoanNos", d.id) }))
+      ];
+      await commitBatchOps(delOps);
+      toast("✅ Đã khôi phục snapshot!");
+      dongModal();
+    } catch (e) { toast("Lỗi: " + e.message); }
+  });
 };
 
 // ==================== LỚP 3: BACKUP GOOGLE SHEETS (APPS SCRIPT) ====================
@@ -2841,67 +2978,69 @@ window.toggleGsheetAuto = (checked) => {
   toast(gsheetAuto ? "Đã bật tự đồng bộ 1 lần/ngày" : "Đã tắt tự đồng bộ");
 };
 
-window.syncGoogleSheets = async (silent = false) => {
+window.syncGoogleSheets = async (silent = false, btn = null) => {
   if (!gsheetUrl) {
     if (!silent) toast("⚠️ Chưa dán link Web App Google Sheets");
     return;
   }
-  try {
-    if (!silent) toast("⏳ Đang đẩy lên Google Sheets...");
-    const payload = {
-      maNha,
-      exportedAt: new Date().toISOString(),
-      khoanChis: [...khoanChis].sort((a, b) => b.ngay - a.ngay).map(k => ({
-        ngayFmt: fmtGio(k.ngay),
-        loaiTen: timLoai(k.loai).ten,
-        ten: k.ten || "",
-        soTien: k.soTien || 0,
-        nguoiTra: getTenNguoi(k.nguoiTraId),
-        chiaDeu: k.chiaDeu ? "Có" : "Riêng",
-        daTT: k.daThanhToanRieng ? "Rồi" : "Chưa",
-        gc: k.gc || ""
-      })),
-      khoanNos: [...khoanNos].sort((a, b) => b.ngay - a.ngay).map(n => {
-        const st = getDebtStatus(n);
-        return {
-          ngayFmt: fmtGio(n.ngay),
-          chieu: n.loai === "THU" ? "Họ nợ mình" : "Mình nợ họ",
-          tenNguoiNo: n.tenNguoiNo || "",
-          soTien: n.soTien || 0,
-          daTraBaoNhieu: n.daTraBaoNhieu || 0,
-          conLai: st.conLai,
-          hanTraFmt: n.hanTra ? fmtNgay(n.hanTra) : "",
-          gc: n.gc || ""
-        };
-      }),
-      thanhToans: [...thanhToans].sort((a, b) => b.ngay - a.ngay).map(t => ({
-        ngayFmt: fmtGio(t.ngay),
-        nguoiGui: getTenNguoi(t.nguoiGuiId),
-        nguoiNhan: getTenNguoi(t.nguoiNhanId),
-        soTien: t.soTien || 0,
-        gc: t.gc || ""
-      }))
-    };
+  return withActionLock("sync-gsheet", silent ? null : btn, "⏳ Đang đẩy...", async () => {
+    try {
+      if (!silent) toast("⏳ Đang đẩy lên Google Sheets...");
+      const payload = {
+        maNha,
+        exportedAt: new Date().toISOString(),
+        khoanChis: [...khoanChis].sort((a, b) => b.ngay - a.ngay).map(k => ({
+          ngayFmt: fmtGio(k.ngay),
+          loaiTen: timLoai(k.loai).ten,
+          ten: k.ten || "",
+          soTien: k.soTien || 0,
+          nguoiTra: getTenNguoi(k.nguoiTraId),
+          chiaDeu: k.chiaDeu ? "Có" : "Riêng",
+          daTT: k.daThanhToanRieng ? "Rồi" : "Chưa",
+          gc: k.gc || ""
+        })),
+        khoanNos: [...khoanNos].sort((a, b) => b.ngay - a.ngay).map(n => {
+          const st = getDebtStatus(n);
+          return {
+            ngayFmt: fmtGio(n.ngay),
+            chieu: n.loai === "THU" ? "Họ nợ mình" : "Mình nợ họ",
+            tenNguoiNo: n.tenNguoiNo || "",
+            soTien: n.soTien || 0,
+            daTraBaoNhieu: n.daTraBaoNhieu || 0,
+            conLai: st.conLai,
+            hanTraFmt: n.hanTra ? fmtNgay(n.hanTra) : "",
+            gc: n.gc || ""
+          };
+        }),
+        thanhToans: [...thanhToans].sort((a, b) => b.ngay - a.ngay).map(t => ({
+          ngayFmt: fmtGio(t.ngay),
+          nguoiGui: getTenNguoi(t.nguoiGuiId),
+          nguoiNhan: getTenNguoi(t.nguoiNhanId),
+          soTien: t.soTien || 0,
+          gc: t.gc || ""
+        }))
+      };
 
-    await fetch(gsheetUrl, {
-      method: "POST",
-      mode: "no-cors",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify(payload)
-    });
+      await fetch(gsheetUrl, {
+        method: "POST",
+        mode: "no-cors",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify(payload)
+      });
 
-    gsheetLastSync = Date.now();
-    lastBackupAt = gsheetLastSync;
-    localStorage.setItem("gsheetLastSync", String(gsheetLastSync));
-    localStorage.setItem("lastBackupAt", String(lastBackupAt));
-    if (!silent) {
-      toast("☁️ Đã gửi dữ liệu lên Google Sheets!");
-      render();
+      gsheetLastSync = Date.now();
+      lastBackupAt = gsheetLastSync;
+      localStorage.setItem("gsheetLastSync", String(gsheetLastSync));
+      localStorage.setItem("lastBackupAt", String(lastBackupAt));
+      if (!silent) {
+        toast("☁️ Đã gửi dữ liệu lên Google Sheets!");
+        render();
+      }
+    } catch (e) {
+      console.error(e);
+      if (!silent) toast("❌ Lỗi đồng bộ Sheets: " + e.message);
     }
-  } catch (e) {
-    console.error(e);
-    if (!silent) toast("❌ Lỗi đồng bộ Sheets: " + e.message);
-  }
+  });
 };
 
 // ==================== SERVICE WORKER ====================

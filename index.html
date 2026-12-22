@@ -52,14 +52,14 @@
       <p class="muted">Nhập tên 2 người:</p>
       <input id="inp-ten1" placeholder="Tên người 1 (VD: Vợ)" value="Vợ" autocomplete="off">
       <input id="inp-ten2" placeholder="Tên người 2 (VD: Chồng)" value="Chồng" autocomplete="off">
-      <button class="btn btn-primary" onclick="taoNha()">✅ Tạo nhà</button>
+      <button class="btn btn-primary" onclick="taoNha(this)">✅ Tạo nhà</button>
       <button class="btn btn-text" onclick="backSetup()">← Quay lại</button>
     </div>
 
     <div id="setup-vao" class="setup-panel hidden">
       <p class="muted">Nhập mã nhà được chia sẻ:</p>
       <input id="inp-ma" placeholder="VD: ABC123" style="text-transform:uppercase;text-align:center;letter-spacing:3px;font-weight:700" maxlength="8" autocomplete="off">
-      <button class="btn btn-primary" onclick="vaoNha()">🚪 Vào nhà</button>
+      <button class="btn btn-primary" onclick="vaoNha(this)">🚪 Vào nhà</button>
       <button class="btn btn-text" onclick="backSetup()">← Quay lại</button>
     </div>
   </div>

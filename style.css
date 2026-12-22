@@ -80,6 +80,7 @@ body {
 
 button, input, textarea, select {
   font-family: var(--font-pixel);
+  touch-action: manipulation;
 }
 
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
@@ -351,6 +352,21 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .btn:active {
   transform: translate(2px, 2px);
   box-shadow: none;
+}
+.btn:disabled,
+button:disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
+  pointer-events: none;
+  transform: none !important;
+  box-shadow: none !important;
+}
+.btn.is-busy {
+  animation: btnPulse 0.9s ease-in-out infinite;
+}
+@keyframes btnPulse {
+  0%, 100% { opacity: 0.72; }
+  50% { opacity: 0.48; }
 }
 .btn-primary { background: var(--primary); color: #FFFDF7; }
 .btn-primary:active { background: var(--primary-dark); }
