@@ -24,6 +24,9 @@ try {
   db = getFirestore(app);
 }
 
+// ==================== APP VERSION ====================
+const APP_VERSION = "v2.11";
+
 // ==================== DATA ====================
 const DS_LOAI = [
   { ma: "AN",   ten: "Ăn uống",   icon: "🍚", mau: "#EF5350" },
@@ -1738,14 +1741,14 @@ window.xoaLanTra = async (noId, entryId, btn) => {
 };
 
 // ====== THU / TRẢ NHANH ======
-let _tnEdit = { id: null, soTien: "", gc: "", ngay: null };
+let _tnEdit = { id: null, _draftEntryId: null, soTien: "", gc: "", ngay: null };
 
 window.moTraNhanh = (id) => {
   const kn = khoanNos.find(x => x.id === id);
   if (!kn) return;
   const st = getDebtStatus(kn);
   const laThu = kn.loai === "THU";
-  _tnEdit = { id, soTien: "", gc: "", ngay: Date.now() };
+  _tnEdit = { id, _draftEntryId: newId("p"), soTien: "", gc: "", ngay: Date.now() };
 
   const html = `
     <div class="card" style="background:var(--surface-var);border:none;padding:12px">
@@ -1797,8 +1800,10 @@ window.luuTraNhanh = (btn) => {
   const ngay = ngayInp?.value ? localInputToTs(ngayInp.value) : Date.now();
   const gc = (document.getElementById("tn-gc")?.value || "").trim();
 
-  const ls = Array.isArray(kn.lichSuTra) ? [...kn.lichSuTra] : [];
-  ls.push({ id: newId("p"), ngay, soTien: amount, gc });
+  const entryId = _tnEdit._draftEntryId || newId("p");
+  const prevLs = Array.isArray(kn.lichSuTra) ? [...kn.lichSuTra] : [];
+  if (prevLs.some(r => r.id === entryId)) { dongModal(); return; }
+  const ls = [...prevLs, { id: entryId, ngay, soTien: amount, gc }];
   const daTraMoi = (kn.daTraBaoNhieu || 0) + amount;
   const el = resolveBtn(btn, "#modal-body .btn");
 
@@ -1811,15 +1816,18 @@ window.luuTraNhanh = (btn) => {
     `✅ Đã ${kn.loai === "THU" ? "thu" : "trả"} ${fmtVnd(amount)}`,
     "Lỗi lưu"
   );
-  if (ok) dongModal();
+  if (ok) {
+    _tnEdit._draftEntryId = null;
+    dongModal();
+  }
 };
 
 // ====== THÊM / SỬA KHOẢN NỢ ======
-let _knEdit = { id: null, loai: "THU", tenNguoiNo: "", soTien: "", daTraBaoNhieu: 0, soThem: "", ngay: null, hanTra: null, nguoiGhiId: "chung", gc: "", lichSuTra: [] };
+let _knEdit = { id: null, _draftId: null, loai: "THU", tenNguoiNo: "", soTien: "", daTraBaoNhieu: 0, soThem: "", ngay: null, hanTra: null, nguoiGhiId: "chung", gc: "", lichSuTra: [] };
 
 window.moThemNo = (loai) => {
   _knEdit = {
-    id: null, loai: loai || "THU", tenNguoiNo: "", soTien: "",
+    id: null, _draftId: newId("n"), loai: loai || "THU", tenNguoiNo: "", soTien: "",
     daTraBaoNhieu: 0, soThem: "", ngay: Date.now(), hanTra: null,
     nguoiGhiId: "chung", gc: "", lichSuTra: []
   };
@@ -1975,10 +1983,12 @@ window.luuNo = (btn) => {
     lichSuTra: _knEdit.lichSuTra || []
   };
   const editId = _knEdit.id;
-  const docId = editId || newId("n");
+  const docId = editId || _knEdit._draftId || newId("n");
+  _knEdit._draftId = docId;
   const el = resolveBtn(btn, "#modal-body .btn-primary");
 
-  const ok = runOptimisticWrite(
+  dongModal();
+  runOptimisticWrite(
     "save-no", el, "⏳ Đang lưu...",
     () => editId
       ? updateDoc(doc(db, "houses", maNha, "khoanNos", editId), data)
@@ -1986,7 +1996,6 @@ window.luuNo = (btn) => {
     editId ? "✅ Đã cập nhật khoản nợ" : "✅ Đã thêm khoản nợ",
     "Lỗi lưu khoản nợ"
   );
-  if (ok) dongModal();
 };
 
 window.xoaNo = (id, btn) => {
@@ -2088,6 +2097,12 @@ function renderCaiDat() {
     <div class="muted">Chuyển sang nhà khác hoặc tạo nhà mới</div>
     <button class="btn btn-secondary" onclick="thoatNha()">Thoát nhà này</button>
   </div>
+
+  <div class="card">
+    <div class="card-title">ℹ️ Phiên bản ứng dụng</div>
+    <div class="card-row"><span class="lbl">Đang chạy</span><span class="val">${APP_VERSION}</span></div>
+    <button class="btn btn-soft" onclick="forceUpdateApp(this)">🔄 Cập nhật bản mới nhất</button>
+  </div>
   `;
 }
 
@@ -2151,7 +2166,12 @@ window.tatToanChung = async (btn) => {
 };
 
 // ==================== MODAL ====================
-window.dongModal = () => document.getElementById("modal").classList.remove("active");
+window.dongModal = () => {
+  const modal = document.getElementById("modal");
+  modal.classList.remove("active");
+  const body = document.getElementById("modal-body");
+  if (body) body.innerHTML = "";
+};
 window.onModalBackdropClick = (e) => {
   if (e.target && e.target.id === "modal") dongModal();
 };
@@ -2168,10 +2188,10 @@ function moModal(title, html) {
 }
 
 // ==================== THÊM / SỬA KHOẢN CHI ====================
-let _kcEdit = { ten: "", soTien: "", loai: "AN", nguoiTraId: "p1", chiaDeu: true, gc: "", ngay: null, id: null, daThanhToanRieng: false };
+let _kcEdit = { ten: "", soTien: "", loai: "AN", nguoiTraId: "p1", chiaDeu: true, gc: "", ngay: null, id: null, _draftId: null, daThanhToanRieng: false };
 
 window.moThemKhoanChi = () => {
-  _kcEdit = { ten: "", soTien: "", loai: "AN", nguoiTraId: "p1", chiaDeu: true, gc: "", ngay: Date.now(), id: null, daThanhToanRieng: false };
+  _kcEdit = { ten: "", soTien: "", loai: "AN", nguoiTraId: "p1", chiaDeu: true, gc: "", ngay: Date.now(), id: null, _draftId: newId("c"), daThanhToanRieng: false };
   veModalKhoanChi("Thêm khoản chi");
 };
 window.themKhoanChi = moThemKhoanChi;
@@ -2284,10 +2304,12 @@ window.luuKhoanChi = (btn) => {
     daThanhToanRieng: _kcEdit.id ? !!_kcEdit.daThanhToanRieng : false
   };
   const editId = _kcEdit.id;
-  const docId = editId || newId("c");
+  const docId = editId || _kcEdit._draftId || newId("c");
+  _kcEdit._draftId = docId;
   const el = resolveBtn(btn, "#modal-body .btn-primary");
 
-  const ok = runOptimisticWrite(
+  dongModal();
+  runOptimisticWrite(
     "save-kc", el, "⏳ Đang lưu...",
     () => editId
       ? updateDoc(doc(db, "houses", maNha, "khoanChis", editId), data)
@@ -2295,7 +2317,6 @@ window.luuKhoanChi = (btn) => {
     editId ? "✅ Đã cập nhật" : "✅ Đã thêm khoản chi",
     "Lỗi lưu khoản chi"
   );
-  if (ok) dongModal();
 };
 
 window.xoaKhoanChi = (id, btn) => {
@@ -3043,10 +3064,40 @@ window.syncGoogleSheets = async (silent = false, btn = null) => {
   });
 };
 
-// ==================== SERVICE WORKER ====================
+// ==================== SERVICE WORKER & FORCE UPDATE ====================
+window.forceUpdateApp = async (btn) => {
+  return withActionLock("force-update", btn, "⏳ Đang cập nhật...", async () => {
+    try {
+      if ("caches" in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map(k => caches.delete(k)));
+      }
+      if ("serviceWorker" in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(r => r.unregister()));
+      }
+    } catch (e) { console.warn(e); }
+    const url = new URL(location.href);
+    url.searchParams.set("r", String(Date.now()));
+    location.replace(url.toString());
+  });
+};
+
 if ("serviceWorker" in navigator) {
+  let _reloadedForSw = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (_reloadedForSw) return;
+    _reloadedForSw = true;
+    // Reload only if a previous SW already controlled the page (real upgrade, not first install)
+    if (sessionStorage.getItem("swReady") === "1") {
+      location.reload();
+    }
+  });
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./sw.js").catch(() => {});
+    if (navigator.serviceWorker.controller) sessionStorage.setItem("swReady", "1");
+    navigator.serviceWorker.register("./sw.js?v=2.11")
+      .then((reg) => { try { reg.update(); } catch {} })
+      .catch(() => {});
   });
 }
 

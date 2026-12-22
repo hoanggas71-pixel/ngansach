@@ -1842,19 +1842,21 @@ html[data-theme="glass"] body {
   background-attachment: fixed;
 }
 html[data-theme="glass"] .card,
-html[data-theme="glass"] .item,
 html[data-theme="glass"] .debt-card,
 html[data-theme="glass"] .thang-nav,
 html[data-theme="glass"] .lich,
 html[data-theme="glass"] .rpg-stat,
 html[data-theme="glass"] #bottom-nav,
 html[data-theme="glass"] .modal-box,
-html[data-theme="glass"] .setup-panel,
+html[data-theme="glass"] .setup-panel {
+  backdrop-filter: blur(12px) saturate(155%);
+  -webkit-backdrop-filter: blur(12px) saturate(155%);
+}
+html[data-theme="glass"] .item,
 html[data-theme="glass"] .filter-panel,
 html[data-theme="glass"] .segmented,
 html[data-theme="glass"] .chip {
-  backdrop-filter: blur(22px) saturate(185%);
-  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  background: rgba(255, 255, 255, 0.72);
 }
 html[data-theme="glass"] .card,
 html[data-theme="glass"] .debt-card,
@@ -1863,10 +1865,10 @@ html[data-theme="glass"] .lich {
   border-radius: 24px;
 }
 html[data-theme="glass"] #app-header {
-  background: linear-gradient(135deg, rgba(66, 98, 255, 0.72), rgba(154, 91, 255, 0.64));
+  background: linear-gradient(135deg, rgba(66, 98, 255, 0.80), rgba(154, 91, 255, 0.74));
   border-bottom: 1.5px solid rgba(255,255,255,0.65);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(12px) saturate(150%);
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
 }
 html[data-theme="glass"] .modal-box {
   background: rgba(247, 250, 255, 0.84);
@@ -1920,8 +1922,6 @@ html[data-theme="sakura"] .card,
 html[data-theme="sakura"] .setup-panel,
 html[data-theme="sakura"] .debt-card {
   border-radius: 22px 12px 22px 12px;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
 }
 html[data-theme="sakura"] .btn {
   border-radius: 999px;
@@ -1967,20 +1967,21 @@ html[data-theme="moon"] .thang-ten {
   font-family: "Lora", Georgia, serif;
 }
 html[data-theme="moon"] .card,
-html[data-theme="moon"] .item,
 html[data-theme="moon"] .debt-card,
-html[data-theme="moon"] .lich,
-html[data-theme="moon"] .thang-nav,
-html[data-theme="moon"] .rpg-stat,
 html[data-theme="moon"] #bottom-nav,
 html[data-theme="moon"] .modal-box {
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+html[data-theme="moon"] .item,
+html[data-theme="moon"] .lich,
+html[data-theme="moon"] .thang-nav,
+html[data-theme="moon"] .rpg-stat {
+  background: rgba(20, 31, 62, 0.86);
 }
 html[data-theme="moon"] #app-header {
-  background: linear-gradient(135deg, rgba(22, 37, 79, 0.90), rgba(45, 68, 128, 0.80));
+  background: linear-gradient(135deg, rgba(22, 37, 79, 0.94), rgba(45, 68, 128, 0.88));
   border-bottom: 1px solid rgba(173, 204, 255, 0.25);
-  backdrop-filter: blur(14px);
 }
 html[data-theme="moon"] .hero-card {
   box-shadow: 0 0 28px rgba(138, 180, 255, 0.16), var(--shadow);
